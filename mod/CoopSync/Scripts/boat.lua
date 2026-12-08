@@ -776,18 +776,13 @@ M.measure = false
 -- standing on it, saw the whole world jump (2026-11-15).
 local SKIP_MOVE, SKIP_ANGLE = 0.02, 0.002
 local lastPlaced = {}
-local placedCount = { placed = 0, skipped = 0 }
--- A step this big in one frame is a teleport, not driving: docking, a quest
--- change. Normal sailing is under 10 cm a frame in the reports.
+-- boat.lua sits at Lua's limit of 200 locals in the main chunk: the limits for
+-- the follower's step are fields of the counter table, not locals of their own.
+-- stepMax: a step this big in one frame is a teleport, not driving - docking, a
+-- quest change. Normal sailing is under 10 cm a frame in the reports.
+local placedCount = { placed = 0, skipped = 0, stepMax = 150, turnMax = 12, teleport = 3000, capAt = 0 }
 local BOAT_JUMP_CM = 150
 local lastJump = 0
--- The follower is put at the pose its playback time has reached, once per frame.
--- When that time leaps - a 360 ms frame, an offset reset - the put jumped 5 m in
--- one frame and the player on deck saw the boat fly (reports 2026-12-08). Such a
--- step is taken in pieces and the boat slides over; a real jump of the boat
--- (docking, a quest change) is more than FOLLOW_TELEPORT and is put at once.
-local FOLLOW_MAX_STEP, FOLLOW_MAX_TURN, FOLLOW_TELEPORT = 150, 12, 3000
-local lastCapAt = 0
 
 local function samePose(q, p)
     return q and math.abs(q.x - p.x) < SKIP_MOVE and math.abs(q.y - p.y) < SKIP_MOVE and math.abs(q.z - p.z) < SKIP_MOVE
@@ -852,19 +847,25 @@ local function follow(key, actor, s)
             end
         end
         if was then
+            -- The follower is put at the pose its playback time has reached, once
+            -- per frame. When that time leaps - a 360 ms frame, an offset reset -
+            -- the put jumped 5 m in one frame and the player on deck saw the boat
+            -- fly (reports 2026-12-08). Such a step is taken in pieces and the
+            -- boat slides over; a real jump of the boat (docking, a quest change)
+            -- is above .teleport and is put at once.
             local dx, dy, dz = p.x - was.x, p.y - was.y, p.z - was.z
             local d = math.sqrt(dx * dx + dy * dy + dz * dz)
-            if d > FOLLOW_MAX_STEP and d <= FOLLOW_TELEPORT then
-                local k = FOLLOW_MAX_STEP / d
+            if d > placedCount.stepMax and d <= placedCount.teleport then
+                local k = placedCount.stepMax / d
                 p.x, p.y, p.z = was.x + dx * k, was.y + dy * k, was.z + dz * k
-                if now() - lastCapAt > 1 then
-                    lastCapAt = now()
-                    log("båt %s: steg %.0f cm togs i %d cm, spelningen hackade", key, d, FOLLOW_MAX_STEP)
+                if now() - placedCount.capAt > 1 then
+                    placedCount.capAt = now()
+                    log("båt %s: steg %.0f cm togs i %d cm, spelningen hackade", key, d, placedCount.stepMax)
                 end
             end
             local dyaw = wrap(p.yaw - was.yaw)
-            if math.abs(dyaw) > FOLLOW_MAX_TURN and math.abs(dyaw) <= 120 then
-                p.yaw = was.yaw + (dyaw > 0 and FOLLOW_MAX_TURN or -FOLLOW_MAX_TURN)
+            if math.abs(dyaw) > placedCount.turnMax and math.abs(dyaw) <= 120 then
+                p.yaw = was.yaw + (dyaw > 0 and placedCount.turnMax or -placedCount.turnMax)
             end
         end
         local hull = body(actor)
@@ -902,7 +903,9 @@ local function follow(key, actor, s)
             tostring(s.throttle), tostring(s.steer), placedCount.placed, placedCount.skipped, placedCount.dPos or 0, placedCount.dAng or 0)
         log("båt %s: samma tid %d, samma höjd %d (varav efter sista läget %d), längst före sista läget %.3f s", key,
             placedCount.sameT or 0, placedCount.flat or 0, placedCount.late or 0, placedCount.ahead or 0)
-        placedCount = { placed = 0, skipped = 0, prevRaw = placedCount.prevRaw }
+        -- The limits and capAt stay: they are not counters.
+        placedCount = { placed = 0, skipped = 0, prevRaw = placedCount.prevRaw,
+            stepMax = placedCount.stepMax, turnMax = placedCount.turnMax, teleport = placedCount.teleport, capAt = placedCount.capAt }
     end
     -- Only a state the sender has kept for ANCHOR_STEADY: a flag flipping every
     -- second there sent these anchors up and down with it (player report 29/11).
